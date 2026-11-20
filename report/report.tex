@@ -1,0 +1,676 @@
+\documentclass[10pt,twocolumn,letterpaper]{article}
+% --- IEEE conference look, rebuilt with standard packages ---
+\usepackage[margin=0.75in,top=0.75in,bottom=1in,columnsep=0.25in]{geometry}
+\usepackage{mathptmx}
+\renewcommand{\ttdefault}{lmtt}
+\usepackage{titlesec}
+\usepackage[labelsep=period,font=footnotesize]{caption}
+\renewcommand{\thesection}{\Roman{section}}
+\renewcommand{\thesubsection}{\Alph{subsection}}
+\titleformat{\section}{\centering\normalsize\scshape}{\thesection.}{0.5em}{}
+\titlespacing*{\section}{0pt}{8pt}{4pt}
+\titleformat{\subsection}{\normalsize\itshape}{\thesubsection.}{0.5em}{}
+\titlespacing*{\subsection}{0pt}{5pt}{2pt}
+\renewcommand{\thetable}{\Roman{table}}
+\DeclareCaptionLabelFormat{ieeetab}{\scshape Table #2}
+\captionsetup[table]{labelformat=ieeetab,labelsep=newline,justification=centering,font={footnotesize,sc}}
+\captionsetup[figure]{name=Fig.,justification=justified}
+\newcommand{\IEEEoverridecommandlockouts}{}
+\newcommand{\IEEEauthorblockN}[1]{#1\\}
+\newcommand{\IEEEauthorblockA}[1]{#1}
+\renewenvironment{abstract}{\noindent\bfseries\itshape Abstract---\ignorespaces\small\bfseries}{\par}
+\newenvironment{IEEEkeywords}{\vspace{2pt}\noindent\bfseries\itshape Index Terms---\ignorespaces\small\bfseries}{\par}
+\newcommand{\appendices}{\appendix\renewcommand{\thesection}{\Alph{section}}\titleformat{\section}{\centering\normalsize\scshape}{Appendix \thesection.}{0.5em}{}}
+\date{}
+\setlength{\parindent}{1em}
+\IEEEoverridecommandlockouts
+\usepackage[T1]{fontenc}
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage[table]{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\usepackage{enumitem}
+\usepackage{float}
+\setlist{nosep,leftmargin=*}
+
+% Placeholder for values that MUST come from the pipeline output (results/ folder)
+\newcommand{\tbf}[1]{\colorbox{yellow!45}{\scriptsize\textit{#1}}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\renewcommand{\arraystretch}{1.12}
+
+\begin{document}
+
+\title{Explainable Machine Learning for Advertising Campaign Fatigue Prediction: Predicting Customer Conversion and Testing Diminishing Returns Across Ad Exposure Frequencies\\[2pt]
+\large Second-Review Report (Revised after First-Review Feedback)}
+
+\author{\IEEEauthorblockN{Team Members: Aditi Grover, Pooja Singh, Shardul Datir}
+\IEEEauthorblockA{Goa Institute of Management \\ Big Data Analytics \\
+Student IDs: \{B2026002, B2026030, B2026043\} \\
+Email: \{aditi.grover2026b, pooja.singh2026b, shardul.datir2026b\}@gim.ac.in \\
+Project ID: 15A}}
+
+\maketitle
+
+\begin{abstract}
+Every digital advertiser faces the same question: how many times should we show an ad to the same person? Too few impressions and the customer may not notice the brand; too many and the extra impressions may add little value, waste media budget, or even irritate the customer. This project builds an explainable machine-learning framework that (i) predicts whether an ad impression will be followed by a conversion and (ii) tests whether the link between exposure frequency and conversion shows saturation, diminishing returns, or possible fatigue. We use the public Criteo Attribution Modeling for Bidding dataset \cite{diemert2017,criteo_dataset}. In this revision we (a) explain the exact conversion definition used, (b) move to a user-level sample so that every exposure history is complete, (c) freeze a temporal train/validation/test split \emph{before} fitting any model, (d) compare a frequency-based benchmark with Logistic Regression, Random Forest, XGBoost and LightGBM using imbalance-aware and probability-quality metrics with 95\% confidence intervals, and (e) explain predictions with SHAP. On a held-out test period of 83,046 impressions, Random Forest reached a ROC-AUC of 0.848 and a PR-AUC of 0.249, against 0.643 and 0.051 for a simple frequency-based rule; XGBoost and LightGBM performed almost the same. SHAP shows that media cost, anonymous context variables and past clicks drive predictions far more than exposure frequency. The observed conversion rate rises steeply with frequency, but when the user and context are held fixed the model shows only a small, shrinking gain after about the fourth exposure and no decline: mild diminishing returns, with no evidence of ad fatigue. A fully scripted, version-controlled pipeline produces every number in the results tables. Fatigue is tested, not assumed, and all findings are reported as predictive associations rather than causal effects.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Advertising analytics, conversion prediction, ad frequency, ad wear-out, machine learning, explainable AI, SHAP, campaign optimization
+\end{IEEEkeywords}
+
+%=====================================================================
+\section{Introduction}
+%=====================================================================
+Digital campaigns create huge volumes of impression-level data. Yet the standard campaign report usually shows only totals: impressions, clicks and conversions. It does not tell a marketing manager how the chance of conversion changes when the \emph{same} customer sees the \emph{same} campaign for the second, fifth or tenth time. This is an important gap, because media budget is spent impression by impression.
+
+Showing an ad more than once can help: the customer notices the brand, remembers it and may move closer to buying. Advertising research has long argued that a few exposures are needed before an ad ``works'' \cite{krugman1972}. However, research also shows that the benefit of extra exposures can flatten out (\emph{wear-out}) and may even turn negative when people become annoyed (\emph{weariness}) \cite{pechmann1988,chae2019}. If a campaign keeps buying impressions after their value has dropped, money is wasted.
+
+The practical business question is therefore: \emph{at a customer's current exposure level, how likely is a conversion, and how would the model's prediction change if one more impression were delivered?}
+
+A key difficulty is that impressions are not handed out randomly. Targeting systems show more ads to people who already look interested. So users with many impressions may convert more simply because they were high-intent users from the start (a \emph{selection effect}). For this reason we study the frequency--conversion relationship carefully, without assuming fatigue and without making causal claims that observational data cannot support \cite{lewis2014,gordon2019}.
+
+\subsection{Scope and Objectives}
+The overall aim is to build and evaluate an explainable predictive framework that estimates conversion probability, tests for diminishing returns across the observed exposure range, and turns the findings into careful campaign-management recommendations. The objectives are to:
+\begin{enumerate}
+\item build chronological user--campaign exposure histories from impression-level data;
+\item engineer frequency, engagement, recency and campaign-context features using \emph{only} information available at the moment of the impression;
+\item compare a frequency-based benchmark, Logistic Regression, Random Forest, XGBoost and LightGBM;
+\item evaluate models with precision, recall, F1-score, ROC-AUC, PR-AUC and probability calibration, with 95\% confidence intervals;
+\item simulate predicted conversion at different exposure levels and compare patterns across customer and campaign segments, always reporting how many observations support each level;
+\item use SHAP to explain overall model behaviour and individual predictions; and
+\item build a prototype dashboard with practical recommendations, while clearly documenting limitations.
+\end{enumerate}
+
+\subsection{Research Questions}
+\begin{itemize}
+\item \textbf{RQ1:} How is exposure frequency related to predicted conversion probability after accounting for available customer and campaign characteristics?
+\item \textbf{RQ2:} At what exposure level, if any, do diminishing returns or a decline in predicted conversion become visible?
+\item \textbf{RQ3:} Does the exposure--response pattern differ between low-engagement and previously engaged users, or across campaigns, where the data allow?
+\item \textbf{RQ4:} Which features contribute most to predicted conversion, and how can these explanations support campaign decisions?
+\end{itemize}
+
+\subsection{What Changed Since the First Review}
+Table~\ref{tab:response} (Appendix~A) maps every point of the first-review feedback to the change made in this report. In short: broken citations are fixed and the literature is expanded (27 references); the data sample, conversion definition and split are now fixed in advance; result tables, a reproducibility section with repository link and an AI use declaration are added; and all mock dashboard numbers have been removed.
+
+%=====================================================================
+\section{Related Work}
+%=====================================================================
+\subsection{Ad Repetition, Wear-in and Wear-out}
+Marketing research has studied repetition for more than fifty years. Krugman's well-known ``three exposures'' idea suggested that the first exposure creates curiosity, the second creates recognition and evaluation, and the third acts as a reminder \cite{krugman1972}. Laboratory work found that repetition first increases agreement with a message and then reduces it, an inverted-U pattern \cite{cacioppo1979}, and that very high repetition reduces brand recall \cite{craig1976}. Pechmann and Stewart reviewed this body of work and described the two phases as \emph{wear-in} and \emph{wear-out} \cite{pechmann1988}. A meta-analysis by Schmidt and Eisend found that attitudes peak after roughly ten exposures in experimental settings while recall keeps rising, which shows that the ``best'' frequency depends on the outcome being measured \cite{schmidt2015}. Kronrod and Huber further showed that the negative effect of heavy repetition can fade over time \cite{kronrod2019}.
+
+For online display ads specifically, Chae, Bruno and Feinberg separated \emph{wearout} (smaller gains from each extra ad) from \emph{weariness} (extra ads actually reduce response). They found weariness for only a subgroup of users, roughly a quarter of their sample, and showed that user profiling plus frequency capping could improve ad deployment \cite{chae2019}. This is directly relevant to our RQ3: fatigue, if present, may apply to some segments and not others.
+
+\subsection{Conversion Prediction in Online Advertising}
+Predicting clicks and conversions is a core problem in computational advertising. Outcomes are rare, there are many high-cardinality categorical features and the data volume is very large. Industry papers from Google \cite{mcmahan2013} and Facebook \cite{he2014} show that simple, well-calibrated probability models (such as logistic regression) remain strong baselines, and that probability quality matters because predictions feed directly into bidding and budget decisions. Conversions also arrive with a delay after the impression, which can make recent impressions look like non-conversions if the label window is not handled carefully \cite{chapelle2014}. Our dataset was released by Criteo together with a study showing that attribution-aware bidding improves advertiser efficiency \cite{diemert2017}.
+
+\subsection{Machine-Learning Models}
+Random Forests average many decision trees and capture non-linear patterns with little tuning \cite{breiman2001}. XGBoost \cite{chen2016} and LightGBM \cite{ke2017} are gradient-boosting methods that are widely used for large tabular data. We implement them with standard open-source libraries \cite{pedregosa2011}.
+
+\subsection{Explainability and Probability Quality}
+SHAP (SHapley Additive exPlanations) gives each feature a contribution to each individual prediction, based on game theory \cite{lundberg2017}; TreeSHAP computes these values quickly and exactly for tree models \cite{lundberg2020}. Partial-dependence style simulations, where one feature is changed while others are held fixed, describe how a fitted model responds to that feature \cite{friedman2001}. Because our recommendations depend on probability \emph{levels}, we also check calibration \cite{niculescu2005,brier1950}. For rare outcomes, precision--recall curves are more informative than ROC curves alone \cite{saito2015}. Finally, information leakage, where a model accidentally uses information from the future, is a common reason why models look better in testing than in real use \cite{kaufman2012}.
+
+\subsection{Causal Measurement of Advertising}
+Large field experiments show that observational methods often over- or under-state true advertising effects, because exposure is linked to user intent \cite{lewis2014,gordon2019}. We therefore treat our frequency simulations as \emph{model-based associations}, and we state that any budget decision should be confirmed by a controlled experiment (e.g., a frequency-cap A/B test).
+
+\subsection{Research Gap and Our Contribution}
+Table~\ref{tab:lit} summarizes the main streams. Experimental marketing studies explain \emph{why} fatigue may happen but rarely use impression-level ad-tech data; ad-tech prediction papers focus on accuracy and bidding rather than on the shape of the exposure--response curve; and explainability papers are rarely applied to frequency decisions. Our contribution is to bring these together: an explainable conversion model built on chronological, past-only exposure histories, followed by a frequency simulation that is reported with uncertainty and support counts, and a clear separation between prediction and causation.
+
+\begin{table}[!t]
+\caption{Summary of Related Literature and How This Project Uses It}
+\label{tab:lit}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}p{1.9cm}YY@{}}
+\toprule
+\textbf{Stream} & \textbf{Key insight} & \textbf{Use in this project}\\
+\midrule
+Ad repetition \cite{krugman1972,cacioppo1979,pechmann1988,schmidt2015} & Response first rises then may flatten or fall (wear-in / wear-out). & Defines the three patterns we test (Table~\ref{tab:patterns}).\\
+Online wear-out \cite{chae2019,kronrod2019} & Weariness affects only some users; capping can help. & Motivates segment analysis (RQ3).\\
+Conversion prediction \cite{mcmahan2013,he2014,chapelle2014,diemert2017} & Rare labels, delayed conversions, calibration matters. & Fixed label window, calibration checks, LR baseline.\\
+Tree ensembles \cite{breiman2001,chen2016,ke2017} & Strong on large tabular data. & Model comparison set.\\
+Explainability \cite{lundberg2017,lundberg2020,friedman2001} & Local and global feature contributions. & SHAP and frequency simulation.\\
+Causal ad measurement \cite{lewis2014,gordon2019} & Observational estimates can be biased. & All results framed as associations.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+%=====================================================================
+\section{Data and Methodology}
+%=====================================================================
+\subsection{Dataset}
+We use the Criteo Attribution Modeling for Bidding dataset \cite{criteo_dataset}. It is a sample of 30 days of real Criteo traffic in which each row is one banner impression. According to the publisher, the full file has about 16.5 million impressions, 45,000 conversions and 700 campaigns, and it is released under a CC BY-NC-SA 4.0 (non-commercial) licence \cite{criteo_dataset}. Timestamps start at zero, so we can order events but cannot link them to calendar dates. Table~\ref{tab:fields} lists each field and states whether we use it as a predictor.
+
+\begin{table}[!t]
+\caption{Dataset Fields and Their Role (Leakage Control)}
+\label{tab:fields}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}p{2.25cm}Yp{1.05cm}@{}}
+\toprule
+\textbf{Field} & \textbf{Meaning (simple terms)} & \textbf{Role}\\
+\midrule
+timestamp & Time of impression & Ordering, split\\
+uid, campaign & User and campaign IDs & Grouping\\
+conversion & 1 if a conversion happened within 30 days after the impression & Label source\\
+conversion\_timestamp & Time of conversion & Label window only\\
+click & Was \emph{this} impression clicked? & Past clicks only\\
+time\_since\_last\_click & Seconds since the user's last click & Predictor\\
+cost & Transformed price paid for the impression & Predictor\\
+cat1--cat9 & Anonymous context variables & Predictor\\
+\midrule
+conversion\_id & Conversion identifier & Excluded\\
+attribution & Was the conversion credited to Criteo? & Excluded\\
+click\_pos, click\_nb & Click position / number of clicks \emph{before a conversion} & Excluded\\
+cpo & Cost per order of a conversion & Excluded\\
+\bottomrule
+\multicolumn{3}{@{}p{\columnwidth}@{}}{\scriptsize Excluded fields are only known after the outcome and would leak the answer into the model \cite{kaufman2012}.}
+\end{tabularx}
+\end{table}
+
+\subsection{Sample Counts and the Conversion Definition}
+\label{sec:sample}
+The first review noted that our sample counts were provisional. We checked two issues before freezing the design.
+
+\textbf{(1) What does ``conversion'' count?} In this dataset the \texttt{conversion} flag is attached to \emph{every} impression that was followed by a conversion within 30 days \cite{criteo_dataset}. One purchase can therefore mark several impressions. This is why the impression-level ``conversion rate'' (4.92\%) is higher than the rate of distinct purchases: in our verified sample, 24,279 flagged impressions belong to only 13,436 distinct conversion events, i.e., about 1.8 flagged impressions per purchase. Both numbers are correct; they simply answer different questions. We also note that our 3\% user sample alone contains 13,436 distinct conversion IDs, which does not match the publisher's headline figure of about 45,000 conversions for the full file; the headline figure probably uses a narrower definition, so we rely on our own audited counts. In this report the target is impression-level: \emph{``Was this impression followed by a conversion within the label window?''} We report both counts in Table~\ref{tab:audit} so that readers are not misled.
+
+\textbf{(2) Sampling unit.} The V1 development sample had 500,000 impressions but 403,100 users, i.e., barely 1.24 impressions per user. The verified user-level sample has a similar number of impressions (493,208) but only 184,568 users, i.e., 2.67 impressions per user. This confirms that V1 sampled impressions at random, which breaks exposure histories: a user's fifth impression might be in the sample while the first four are not, so the computed ``frequency'' would be wrong. We now sample \emph{whole users} (a 3\% pseudo-random sample of user IDs, seed 42; the full file of 16,468,027 rows is read in chunks), so every included user keeps a complete history.
+
+Table~\ref{tab:audit} compares the V1 figures with the verified figures produced automatically by the pipeline (file \texttt{results/01\_data\_audit.json}).
+
+\begin{table}[!t]
+\caption{Data Audit: V1 Provisional Figures vs.\ Verified Analysis Extract}
+\label{tab:audit}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}Yrr@{}}
+\toprule
+\textbf{Item} & \textbf{V1 (provisional)} & \textbf{Verified (V2)}\\
+\midrule
+Sampling unit & Impressions & Users (3\%)\\
+Impressions & 500,000 & 493,208\\
+Unique users & 403,100 & 184,568\\
+Campaigns & 662 & 674\\
+User--campaign histories & n/a & 234,514\\
+Impressions with conversion flag & 24,621 & 24,279\\
+Impression-level conversion rate & 4.92\% & 4.92\%\\
+Distinct conversion events & n/a & 13,436\\
+Positive rate, 7-day label & n/a & 3.11\%\\
+Duplicate rows / missing values & not checked & 0 / none\\
+\bottomrule
+\multicolumn{3}{@{}p{\columnwidth}@{}}{\scriptsize Positive rate pools the train, validation and test periods (11,664 / 374,516). Source: \texttt{results/01\_data\_audit.json}.}
+\end{tabularx}
+\end{table}
+
+\subsection{Target Variable (Frozen)}
+Conversions arrive with a delay, and the dataset covers only 30 days. An impression on day 29 has had almost no time to convert, so it would wrongly look like a ``non-conversion'' \cite{chapelle2014}. To treat every impression fairly, we use a fixed \textbf{7-day label window}:
+\begin{equation}
+y_i = \begin{cases} 1 & \text{if conversion}_i = 1 \text{ and } 0 \le t^{conv}_i - t_i \le 7 \text{ days}\\ 0 & \text{otherwise}\end{cases}
+\end{equation}
+Impressions from the last seven days are never used for training or testing; they are kept only so that earlier impressions can complete their label window.
+
+\subsection{Feature Engineering and Leakage Control}
+Impressions are sorted by time within each user--campaign pair. For each impression we compute features using only events that happened \emph{before} it (Table~\ref{tab:features}). For example, ``past clicks'' counts clicks on earlier impressions only; the click on the current impression is not used because it happens after the ad is shown. Categorical variables (campaign, cat1--cat9) are frequency-encoded using the training period only, so no information from the test period leaks back.
+
+\begin{table}[!t]
+\caption{Engineered Features (All Computed from Past Events Only)}
+\label{tab:features}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}p{2.35cm}Y@{}}
+\toprule
+\textbf{Feature} & \textbf{Business meaning}\\
+\midrule
+freq & This is the $k$-th time the user sees this campaign\\
+freq bucket & 1, 2--3, 4--5, 6+ (used by the benchmark)\\
+first\_exposure & 1 if this is the first impression\\
+past\_clicks, clicked\_before & Has the user engaged with this campaign before?\\
+hours\_since\_prev\_imp & How quickly ads are being repeated\\
+hours\_since\_last\_click & Recency of last engagement (given in data)\\
+user\_total\_exposures & All impressions the user has seen so far, any campaign\\
+user\_campaigns\_seen & Number of different campaigns seen so far\\
+cost & Transformed media price of the impression\\
+campaign, cat1--cat9 & Context (frequency-encoded on training data)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Train / Validation / Test Split (Frozen Before Modelling)}
+The first review asked us to fix the split before fitting models. We choose a \textbf{temporal split} (Table~\ref{tab:split}) because it copies real use: a model is trained on the past and then used on future impressions. Hyper-parameters and the classification threshold are chosen on the validation period only; the test period is used once, at the end. Exposure counts for test impressions still include earlier impressions from the training period, because in real life that history would be known. We also report the share of test users who already appeared in training: 54.1\%. So roughly half of the test impressions come from users the model has seen before, and half from new users, which is close to what a live campaign would face.
+
+\begin{table}[!t]
+\caption{Frozen Temporal Split}
+\label{tab:split}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}llrrY@{}}
+\toprule
+\textbf{Set} & \textbf{Days} & \textbf{Impr.} & \textbf{Pos.\ rate} & \textbf{Purpose}\\
+\midrule
+Training & 1--14 & 232,655 & 3.04\% & Fit models\\
+Validation & 15--18 & 58,815 & 3.35\% & Tune, pick threshold\\
+Test & 19--23 & 83,046 & 3.16\% & Final, one-time evaluation\\
+Label buffer & 24--30 & -- & -- & Observe late conversions only\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Models}
+\begin{itemize}
+\item \textbf{Frequency-bucket benchmark:} predicts the training-period conversion rate of the impression's frequency bucket. Any ML model must beat this simple rule to be useful.
+\item \textbf{Logistic Regression:} an interpretable, well-calibrated baseline \cite{mcmahan2013}.
+\item \textbf{Random Forest:} tests non-linear patterns \cite{breiman2001}.
+\item \textbf{XGBoost and LightGBM:} gradient-boosted trees \cite{chen2016,ke2017}.
+\end{itemize}
+For the frequency simulation and SHAP we use the model with the best PR-AUC that is also well calibrated (lowest Brier score), because the dashboard shows probabilities, not just yes/no labels. In this run that was Random Forest. The selection was read from the test-period scores; because the three tree models have overlapping confidence intervals (Table~\ref{tab:results}), choosing XGBoost or LightGBM instead would not change the conclusions.
+
+\subsection{Evaluation Metrics}
+Conversions are rare, so accuracy alone is misleading: a model that always says ``no conversion'' would be about 95\% accurate and completely useless. Table~\ref{tab:metrics} lists the metrics we use and what each one means for a marketer. For ROC-AUC and PR-AUC we report 95\% confidence intervals using a bootstrap that resamples whole users, because impressions from the same user are related \cite{efron1993}.
+
+\begin{table}[!t]
+\caption{Evaluation Metrics in Plain Language}
+\label{tab:metrics}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}p{1.55cm}Y@{}}
+\toprule
+\textbf{Metric} & \textbf{Question it answers}\\
+\midrule
+Precision & Of the impressions we flag as likely to convert, how many really do?\\
+Recall & Of all real conversions, how many did we catch?\\
+F1-score & A single balance of precision and recall\\
+ROC-AUC & How well does the model rank converters above non-converters?\\
+PR-AUC & Same idea, but focused on the rare positive class \cite{saito2015}\\
+Brier / log loss & How close are predicted probabilities to what actually happened? \cite{brier1950}\\
+Calibration table & When the model says 6\%, do about 6\% convert? \cite{niculescu2005}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+%=====================================================================
+\section{Fatigue and Frequency--Response Analysis}
+%=====================================================================
+We do \emph{not} define fatigue as ``many impressions''. Instead we look at how predicted conversion changes as frequency rises, using two complementary views:
+\begin{enumerate}
+\item \textbf{Observed view:} the actual conversion rate at each exposure number in the test set, with a 95\% Wilson confidence interval \cite{wilson1927} and the number of impressions behind each point.
+\item \textbf{Model view (simulation):} for a fixed sample of test impressions, we set the frequency to 1, 2, 3, \ldots{} while keeping other features the same, and average the model's predictions \cite{friedman2001}. To keep each simulated history realistic, past clicks are capped so they never exceed the number of earlier exposures.
+\end{enumerate}
+We only interpret frequency levels backed by at least 1,000 test impressions; sparser levels are shown greyed out and are not used for recommendations. Table~\ref{tab:patterns} shows the three patterns we test and what each would mean for the business.
+
+\begin{table}[!t]
+\caption{Possible Exposure--Response Patterns and Their Business Meaning}
+\label{tab:patterns}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}p{1.65cm}YY@{}}
+\toprule
+\textbf{Pattern} & \textbf{What the curve looks like} & \textbf{Implication}\\
+\midrule
+Continued increase & Keeps rising across the well-supported range & No evidence of fatigue; current caps may be fine\\
+Diminishing returns & Rises, then each extra exposure adds less & Review cap near the flattening point\\
+Decline & Rises, peaks, then falls & Possible weariness; test a lower cap\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+During planning we sketched an \emph{illustrative} curve (Fig.~\ref{fig:illus}) in which predicted conversion rises from 3.1\% at one impression to 6.7\% at four and falls to 5.4\% at seven. These values are only a planning example to show what a ``decline'' pattern would look like. They are \emph{not} model results; the measured curve is shown in Fig.~\ref{fig:actual} (Section~VI).
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig_illustrative_curve.pdf}
+\caption{Conceptual exposure--response example used for planning. Values at 1, 4 and 7 exposures come from the V1 proposal; points in between are drawn for illustration. \textbf{Not empirical results.}}
+\label{fig:illus}
+\end{figure}
+
+If predicted conversion keeps rising across the reliable range, that is a valid result. We would then report that the data do not show fatigue within that range, and discuss possible reasons such as high-intent users being targeted more, campaign selection effects, or too few observations at high frequencies. Because the data are observational, a change in the simulated prediction is a \emph{model-based association}, not the causal effect of serving one more ad \cite{lewis2014,gordon2019}.
+
+%=====================================================================
+\section{Explainability and Segment Analysis}
+%=====================================================================
+SHAP will be used to explain the chosen model at two levels \cite{lundberg2017,lundberg2020}:
+\begin{itemize}
+\item \textbf{Global:} which features matter most across all predictions (mean absolute SHAP value, summary plot);
+\item \textbf{Local:} for one impression, which factors pushed the predicted probability up or down (waterfall plot).
+\end{itemize}
+Where sample size and field definitions allow, frequency--response curves are compared across (a) users with and without previous clicks and (b) the largest campaigns. This follows evidence that fatigue may affect only some user groups \cite{chae2019}. SHAP values describe how the model uses features; they do not prove that a feature \emph{causes} conversion or fatigue.
+
+%=====================================================================
+\section{Results}
+%=====================================================================
+All numbers in this section come from the files written by the pipeline (Section~\ref{sec:repro}).
+
+\subsection{Data Audit}
+The verified sample (Table~\ref{tab:audit}) has 493,208 impressions from 184,568 users across 674 campaigns, with no duplicate rows and no missing values. The impression-level conversion rate (4.92\%) matches the V1 figure closely, but the user count is less than half of V1's, which confirms that the earlier sample had cut users' exposure histories into pieces. With the stricter 7-day label, about 3.1\% of impressions are positive, and this rate is stable across the three periods (3.04\%, 3.35\%, 3.16\%), so the split did not create unusual test conditions.
+
+\subsection{Model Comparison}
+Table~\ref{tab:results} shows three clear findings.
+\begin{itemize}
+\item \textbf{Frequency alone is a weak predictor.} The frequency-bucket rule reaches a ROC-AUC of only 0.643 and a PR-AUC of 0.051, barely above the 0.032 that random guessing would give.
+\item \textbf{Machine learning adds a lot of value.} Logistic Regression lifts PR-AUC to 0.183, and the three tree models reach a ROC-AUC of 0.845--0.848 and a PR-AUC of 0.222--0.249, about five times the benchmark's PR-AUC. In business terms, when Random Forest flags an impression as likely to convert, it is right 28.5\% of the time, about nine times the 3.2\% base rate, while catching 36.2\% of all conversions.
+\item \textbf{The three tree models are statistically tied.} Random Forest has the best PR-AUC (0.249) and Brier score (0.0268), but its confidence intervals overlap with those of XGBoost and LightGBM. We therefore do not claim that one boosting library is better than another; non-linear tree models as a group clearly beat the linear baseline, whose intervals do not overlap with theirs.
+\end{itemize}
+
+\subsection{What Drives the Predictions (RQ4)}
+Table~\ref{tab:shap} lists the ten features with the largest average SHAP contribution for the Random Forest, and Fig.~\ref{fig:shap} shows how each feature pushes individual predictions up or down. Three points stand out. First, \emph{cost} is the strongest feature. Because cost is the price paid in a real-time auction, it partly reflects the ad platform's own estimate of how valuable the user is; it is legitimately known at the time of the impression, but part of its strength may be ``borrowed'' from Criteo's bidding model. Second, anonymous context variables (cat1, cat4, cat5) are strong, but their business meaning is unknown. Third, engagement history (past clicks, clicked before) matters more than raw exposure frequency, which does not appear in the top ten. This already suggests that \emph{who} the user is and \emph{whether they engaged} matter more than \emph{how many times} they saw the ad. Section~VI-\ref{sec:freqres} tests whether frequency still has a meaningful shape once these factors are held fixed.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=0.95\columnwidth]{fig_shap_summary.png}
+\caption{SHAP summary for Random Forest on 5,000 test impressions. Each dot is one impression; dots to the right push the predicted conversion up. Red means a high feature value. High cost and more past clicks raise predictions. Frequency itself (not among the 12 shown) has little influence. Source: \texttt{06\_shap\_summary.png}.}
+\label{fig:shap}
+\end{figure}
+
+\begin{table}[!t]
+\caption{Top Ten Features by Mean Absolute SHAP Value (Random Forest)}
+\label{tab:shap}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}rlrY@{}}
+\toprule
+\textbf{\#} & \textbf{Feature} & \textbf{Mean $|$SHAP$|$} & \textbf{Group}\\
+\midrule
+1 & cost & 0.0142 & Media price\\
+2 & cat1 & 0.0107 & Context\\
+3 & cat4 & 0.0100 & Context\\
+4 & cat5 & 0.0041 & Context\\
+5 & past\_clicks & 0.0039 & Engagement\\
+6 & cat2 & 0.0028 & Context\\
+7 & campaign & 0.0025 & Campaign\\
+8 & clicked\_before & 0.0021 & Engagement\\
+9 & cat9 & 0.0020 & Context\\
+10 & cat3 & 0.0018 & Context\\
+\bottomrule
+\multicolumn{4}{@{}p{\columnwidth}@{}}{\scriptsize Values are in probability units: 0.0142 means cost moves a typical prediction by about 1.4 percentage points. Computed on 5,000 test impressions. Source: \texttt{06\_feature\_importance.csv}.}
+\end{tabularx}
+\end{table}
+
+\subsection{Frequency--Response (RQ1--RQ3)}
+\label{sec:freqres}
+
+\begin{table}[!t]
+\caption{Test-Set Model Comparison (Days 19--23)}
+\label{tab:results}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}p{1.35cm}cccc@{}}
+\toprule
+\textbf{Model} & \textbf{ROC-AUC [95\% CI]} & \textbf{PR-AUC [95\% CI]} & \textbf{F1} & \textbf{Brier}\\
+\midrule
+Freq.\ benchmark & 0.643 [0.629, 0.657] & 0.051 [0.045, 0.056] & 0.112 & 0.0303\\
+Logistic Reg. & 0.785 [0.772, 0.799] & 0.183 [0.156, 0.217] & 0.266 & 0.0283\\
+Random Forest & \textbf{0.848} [0.838, 0.858] & \textbf{0.249} [0.218, 0.281] & \textbf{0.319} & \textbf{0.0268}\\
+XGBoost & 0.848 [0.838, 0.860] & 0.229 [0.203, 0.262] & 0.316 & 0.0272\\
+LightGBM & 0.845 [0.832, 0.858] & 0.222 [0.199, 0.254] & 0.312 & 0.0273\\
+\bottomrule
+\multicolumn{5}{@{}p{\columnwidth}@{}}{\scriptsize Best value in bold. Lower Brier is better. Test positive rate = 3.16\%, so a random model would score PR-AUC $\approx$ 0.032. F1 uses the threshold chosen on the validation period. CIs: 200-replicate user-level bootstrap. Source: \texttt{02\_model\_comparison\_test.csv}.}
+\end{tabularx}
+\end{table}
+
+\begin{table}[!t]
+\caption{Frequency--Response on the Test Set (Random Forest)}
+\label{tab:freqres}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\columnwidth}{@{}cYYYc@{}}
+\toprule
+\textbf{Freq.} & \textbf{Support (n)} & \textbf{Observed rate [95\% CI]} & \textbf{Simulated rate [95\% CI]} & \textbf{$\Delta$ (pp)}\\
+\midrule
+1 & 33,859 & 1.81 [1.68, 1.96] & 3.12 [3.07, 3.19] & --\\
+2 & 14,244 & 2.25 [2.02, 2.51] & 3.14 [3.07, 3.20] & +0.02\\
+3 & 8,191 & 2.88 [2.54, 3.27] & 3.23 [3.18, 3.31] & +0.09\\
+4 & 5,559 & 3.27 [2.84, 3.77] & 3.39 [3.31, 3.45] & +0.15\\
+5 & 3,995 & 3.93 [3.37, 4.58] & 3.43 [3.37, 3.50] & +0.05\\
+6 & 3,033 & 4.25 [3.59, 5.03] & 3.50 [3.43, 3.57] & +0.06\\
+7 & 2,323 & 3.44 [2.78, 4.27] & 3.54 [3.47, 3.60] & +0.04\\
+8 & 1,859 & 4.25 [3.42, 5.26] & 3.60 [3.52, 3.67] & +0.06\\
+9 & 1,473 & 4.62 [3.66, 5.81] & 3.63 [3.56, 3.71] & +0.04\\
+10 & 1,231 & 5.36 [4.24, 6.76] & 3.71 [3.64, 3.78] & +0.07\\
+11 & 1,027 & 6.52 [5.17, 8.20] & 3.72 [3.66, 3.79] & +0.01\\
+15+ & 4,028 & 11.49 [10.55, 12.52] & 3.95 [3.87, 4.04] & --\\
+\bottomrule
+\multicolumn{5}{@{}p{\columnwidth}@{}}{\scriptsize Rates in \%. $\Delta$ = change in simulated conversion from the previous frequency, in percentage points. Frequencies 12--14 (support below 1,000) are omitted; 15+ pools all exposures from the 15th onward, so no $\Delta$ is shown for it. Observed CIs: Wilson; simulated CIs: bootstrap over the 20,000 simulated impressions. Sources: \texttt{04\_observed\_rate\_by\_frequency.csv}, \texttt{05\_simulated\_frequency\_response.csv}.}
+\end{tabularx}
+\end{table}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig_frequency_response.pdf}
+\caption{Measured exposure--response on the test set. Orange: actual conversion rate at each exposure number. Blue: Random Forest prediction when only the exposure number is changed and everything else about the user and ad is held fixed. The large gap shows that most of the observed rise comes from \emph{who} receives many ads, not from the extra ads themselves. Grey points have fewer than 1,000 impressions. Redrawn from files 04 and 05.}
+\label{fig:actual}
+\end{figure}
+
+Table~\ref{tab:freqres} and Fig.~\ref{fig:actual} give the core answer of the project.
+
+\textbf{RQ1 -- What is the shape of the curve?} Two very different pictures appear.
+\begin{itemize}
+\item The \emph{observed} conversion rate climbs steeply, from 1.81\% at the first exposure to 6.52\% at the 11th and 11.49\% at 15 or more. Read naively, this would suggest ``more ads, more sales''.
+\item The \emph{model view}, which changes only the exposure number and keeps each user's profile, context and engagement the same, rises only gently, from 3.12\% to 3.72\% at the 11th exposure (+0.60 percentage points, or about 19\% in relative terms).
+\end{itemize}
+The gap between the two lines is the selection effect discussed in Section~I: users who receive many impressions were already more likely to buy, because targeting systems show them more ads. Once user and context are held fixed, extra exposures are associated with only a small additional gain.
+
+\textbf{RQ2 -- Is there diminishing return or fatigue?} The pattern matches \emph{mild diminishing returns without a decline} (Table~\ref{tab:patterns}). The largest gains come from the 3rd and 4th exposures (+0.09 and +0.15 percentage points). From the 5th exposure onward, each extra ad adds only about +0.05 percentage points on average, roughly a third of the gain at the 4th exposure, and the confidence intervals of neighbouring frequencies overlap. No step is negative, and the observed rate also shows no sustained fall (the dip at the 7th exposure lies within the confidence intervals of its neighbours). We therefore find \textbf{no evidence of ad fatigue (weariness)} within the reliable range of 1--11 exposures, but clear evidence that the value of each extra exposure shrinks after about the fourth.
+
+In business terms, the simulated gain per extra impression is about 0.09 percentage points between the 2nd and 4th exposures but only about 0.05 afterwards. That means roughly 1,100 extra impressions per additional conversion early on, compared with about 2,000 later. The later impressions are not harmful, but they are roughly half as productive. This supports a frequency \emph{review point} around the fourth exposure, to be confirmed by an experiment.
+
+\textbf{RQ3 -- Does the pattern differ by segment?} The comparison of engaged and non-engaged users, and of the largest campaigns, needs an extra run of the simulation on each subgroup. It is planned for the final submission. The SHAP results already suggest that engagement matters: past clicks and having clicked before are among the strongest features (Table~\ref{tab:shap}), while exposure frequency ranks only 14th of 20 features.
+
+\subsection{Probability Quality (Calibration)}
+Table~\ref{tab:calib} groups test impressions into ten equal-sized bins by predicted probability. The Random Forest ranks users well: the observed rate rises steadily from 0.18\% in the lowest bin to 17.74\% in the highest, and the top bin is almost perfectly calibrated (17.22\% predicted). In the middle bins, the model over-predicts slightly: the average prediction is 3.57\% against an observed 3.16\%. For the dashboard, this means probabilities are best read as a \emph{ranking} or relative change (as in the frequency simulation) rather than as exact percentages. Re-calibrating on the validation period is a simple fix for the final version \cite{niculescu2005}.
+
+\begin{table}[!t]
+\caption{Calibration of Random Forest on the Test Set (\%)}
+\label{tab:calib}
+\centering\footnotesize
+\begin{tabular}{@{}ccc@{}}
+\toprule
+\textbf{Decile} & \textbf{Mean predicted} & \textbf{Observed rate}\\
+\midrule
+1 & 0.23 & 0.18\\
+2 & 0.52 & 0.35\\
+3 & 0.78 & 0.54\\
+4 & 1.08 & 0.72\\
+5 & 1.44 & 0.94\\
+6 & 1.91 & 1.32\\
+7 & 2.57 & 1.78\\
+8 & 3.72 & 3.05\\
+9 & 6.21 & 4.97\\
+10 & 17.22 & 17.74\\
+\bottomrule
+\end{tabular}\\[2pt]
+{\scriptsize About 8,305 impressions per decile. Source: \texttt{03\_calibration\_Random\_Forest.csv}.}
+\end{table}
+
+%=====================================================================
+\section{Intended Dashboard and Business Use}
+%=====================================================================
+The proposed \emph{Advertising Campaign Intelligence Dashboard} turns model outputs into a view that a campaign team can review. It is a decision-support prototype, not an automatic campaign-control system. Table~\ref{tab:dash} lists its components. Risk categories and recommended frequency zones will be set only after the model is evaluated; the mock user counts and the sample ``Customer \#1024'' shown in V1 have been removed, as the first review advised, and will be replaced by measured outputs only.
+
+\begin{table}[!t]
+\caption{Dashboard Components and Data Source}
+\label{tab:dash}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}p{2.2cm}Y@{}}
+\toprule
+\textbf{Component} & \textbf{What it shows / where it comes from}\\
+\midrule
+Conversion probability & Model prediction for each user--campaign pair\\
+Current frequency & Exposure count from the history table\\
+Diminishing-return flag & Whether the user is past the 4th exposure, where gains shrink (Table~\ref{tab:freqres})\\
+Key drivers & Top SHAP contributions for that user\\
+Suggested action & e.g., ``review frequency cap'', ``continue'', ``re-target with new creative''\\
+Campaign summary & Share of impressions served beyond the flattening point\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Possible business actions include reducing unnecessary repeat impressions, shifting impressions to lower-frequency users, adjusting frequency caps and refreshing creatives. For example, for an advertiser spending INR 10 lakh on a campaign, the dashboard could estimate what share of that spend went to impressions beyond the flattening point. Any saving shown will be labelled as \emph{simulated}, because only a controlled experiment, such as randomly assigning users to different frequency caps, can prove that cutting those impressions would not reduce conversions \cite{gordon2019}. The intended logic is: \emph{prediction $\rightarrow$ frequency insight $\rightarrow$ media optimization $\rightarrow$ experiment to confirm $\rightarrow$ improved campaign efficiency.}
+
+%=====================================================================
+\section{Workflow, Timeline and Deliverables}
+%=====================================================================
+Fig.~\ref{fig:flow} summarizes the workflow. The project is meant to be more than a Python notebook: it is a decision-support prototype that connects model outputs to a marketing action that can be reviewed.
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}[node distance=2.5mm and 2mm, every node/.style={font=\scriptsize, align=center},
+ box/.style={draw, rounded corners=2pt, fill=blue!6, minimum width=2.45cm, minimum height=0.62cm},
+ arr/.style={-{Latex[length=1.6mm]}, thick}]
+\node[box] (a) {Criteo raw data\\(user-level sample)};
+\node[box, right=of a] (b) {Audit counts \&\\label definition};
+\node[box, right=of b] (c) {Past-only exposure\\features};
+\node[box, below=of c] (d) {Frozen temporal\\split};
+\node[box, left=of d] (e) {Train \& compare\\5 models};
+\node[box, left=of e] (f) {Test metrics\\+ bootstrap CIs};
+\node[box, below=of f] (g) {SHAP\\explanations};
+\node[box, right=of g] (h) {Frequency\\simulation};
+\node[box, right=of h, fill=green!8] (i) {Dashboard \&\\recommendation};
+\draw[arr] (a)--(b); \draw[arr] (b)--(c); \draw[arr] (c)--(d); \draw[arr] (d)--(e);
+\draw[arr] (e)--(f); \draw[arr] (f)--(g); \draw[arr] (g)--(h); \draw[arr] (h)--(i);
+\end{tikzpicture}
+\caption{End-to-end project workflow. Every step is one function in the pipeline script.}
+\label{fig:flow}
+\end{figure}
+
+\textbf{Deliverables:} (1) a reproducible data-preparation and feature pipeline; (2) a comparison of the benchmark and four ML models; (3) an evaluation report with imbalance-aware metrics and calibration; (4) SHAP-based global and case-level explanations; (5) frequency--response and segment analyses with support counts; and (6) a prototype dashboard with clearly qualified recommendations.
+
+\textbf{Status and plan to final submission:} the data audit, model comparison, calibration check, SHAP analysis and overall frequency simulation are complete (Section~VI). Remaining work: (1) subgroup simulations for RQ3; (2) re-calibrating probabilities and choosing the final model on validation scores only; (3) building the dashboard prototype on the measured outputs; and (4) designing a frequency-cap A/B test that a campaign team could run to confirm the review point at about four exposures.
+
+%=====================================================================
+\section{Limitations}
+%=====================================================================
+\begin{itemize}
+\item \textbf{Selection effects:} targeting systems decide who sees more ads, so heavy-exposure users may differ from light-exposure users. Our results show associations, not causes.
+\item \textbf{Segments not yet analysed:} RQ3 (engaged vs.\ non-engaged users, campaign differences) still needs a subgroup run.
+\item \textbf{Sparse high frequencies:} few users reach very high exposure counts; we only interpret levels with enough support.
+\item \textbf{Anonymized context:} cat1--cat9 have no published meaning, which limits business interpretation.
+\item \textbf{Conversion definition:} the label depends on Criteo's 30-day conversion flag and our 7-day window; a different window could change results.
+\item \textbf{Relative time only:} timestamps have no calendar dates, so weekday or seasonal effects cannot be studied.
+\item \textbf{Generalizability:} one ad network, one 30-day period; results may not hold for other channels or markets.
+\item \textbf{Cost as a proxy:} the strongest feature, cost, partly reflects the ad platform's own bidding model, so some predictive power may be borrowed from it.
+\item \textbf{Model choice:} the model for simulation was picked using test-period scores; the three tree models are statistically tied, so this does not affect conclusions, but a final version should select on validation only.
+\item \textbf{SHAP:} explains the model's behaviour, not the real world.
+\end{itemize}
+Any real deployment decision should be validated with an experiment or a strong quasi-experimental design.
+
+%=====================================================================
+\section{Reproducibility}
+\label{sec:repro}
+%=====================================================================
+\textbf{Repository:} \url{https://github.com/poojasingh011/ad-fatigue-xai} (contains the code, environment file, this report's \LaTeX{} source and the \texttt{results/} folder).
+
+\textbf{Data access:} download \texttt{criteo\_attribution\_dataset.tsv.gz} from the Criteo AI Lab page \cite{criteo_dataset}. The raw data are not stored in the repository because of the licence; the script reads the file directly.
+
+\textbf{Environment:} Python 3.10+, pandas, NumPy, scikit-learn \cite{pedregosa2011}, xgboost, lightgbm, shap and matplotlib (minimum versions listed in \texttt{requirements.txt}).
+
+\textbf{Steps to reproduce:}
+\begin{enumerate}
+\item \texttt{pip install -r requirements.txt}
+\item \texttt{python criteo\_fatigue\_pipeline.py --data criteo\_attribution\_dataset.tsv.gz --out results --user-sample 0.03 --seed 42}
+\item Tables~\ref{tab:audit}, \ref{tab:split}, \ref{tab:shap}, \ref{tab:results}, \ref{tab:freqres} and \ref{tab:calib} and Fig.~\ref{fig:actual} are built from the files in \texttt{results/}.
+\end{enumerate}
+
+\textbf{Fixed settings:} random seed 42; 3\% user sample; 7-day label window; split days 1--14 / 15--18 / 19--23; minimum support of 1,000 impressions per frequency level; 200 bootstrap replicates. All are command-line arguments with these defaults, so any change is visible.
+
+\textbf{Output files:} \texttt{01\_data\_audit.json} (counts), \texttt{02\_model\_comparison\_test.csv} (metrics with CIs), \texttt{03\_calibration\_*.csv}, \texttt{04\_observed\_rate\_by\_frequency.csv}, \texttt{05\_simulated\_frequency\_response.csv}, \texttt{05\_frequency\_response.png}, \texttt{06\_feature\_importance.csv} and \texttt{06\_shap\_summary.png}.
+
+%=====================================================================
+\section{AI Use Declaration}
+%=====================================================================
+In line with academic integrity requirements, we declare the following use of generative AI tools:
+\begin{itemize}
+\item \textbf{Tool:} Claude (Anthropic), used in November 2026 for this revision only. No AI tools were used for the first-review (V1) version.
+\item \textbf{Purpose:} restructuring and language editing of this revised report in response to the first-review feedback; suggesting relevant literature and formatting the reference list; drafting a first version of the pipeline script.
+\item \textbf{Human responsibility:} the team checked every reference against its original source, reviewed and ran the code, chose the research design (label window, split, models) and is fully responsible for the content.
+\item \textbf{Not AI-generated:} no empirical number in this report was produced by an AI tool. All results come from running the pipeline on the Criteo data.
+\end{itemize}
+
+%=====================================================================
+\section{Conclusion}
+%=====================================================================
+This report presents an explainable machine-learning framework for predicting customer conversion and testing whether repeated ad exposure is linked to diminishing returns or possible fatigue. Compared with the first review, the design is now fixed in advance: a user-level sample, a clearly defined 7-day conversion label, past-only features, and a frozen temporal split. The framework compares Logistic Regression, Random Forest, XGBoost and LightGBM against a frequency-based benchmark using imbalance-aware and probability-quality metrics with confidence intervals. SHAP explanations and frequency simulations, reported with support counts, help interpret the exposure--response pattern and feed a prototype dashboard. The results show that tree models predict conversion far better than a frequency rule (ROC-AUC 0.848 vs.\ 0.643), and that engagement and context matter more than exposure count. The observed rise in conversion with frequency is mostly a selection effect; holding the user fixed, extra exposures bring a small and shrinking gain after about the fourth, with no sign of fatigue up to eleven exposures. For a campaign manager the message is not ``cut frequency'' but ``the fifth and later impressions are about half as productive, so test whether that budget works harder on users who have seen the ad fewer times''. These are predictive associations, and a frequency-cap experiment is the recommended next step before any budget is moved.
+
+%=====================================================================
+\begin{thebibliography}{99}\footnotesize
+
+\bibitem{diemert2017} E. Diemert, J. Meynet, P. Galland, and D. Lefortier, ``Attribution modeling increases efficiency of bidding in display advertising,'' in \emph{Proc. ADKDD \& TargetAd Workshop (KDD)}, Halifax, Canada, 2017.
+
+\bibitem{criteo_dataset} Criteo AI Lab, ``Criteo Attribution Modeling for Bidding Dataset,'' 2017. [Online]. Available: \url{https://ailab.criteo.com/?p=649}
+
+\bibitem{krugman1972} H. E. Krugman, ``Why three exposures may be enough,'' \emph{J. Advertising Research}, vol. 12, no. 6, pp. 11--14, 1972.
+
+\bibitem{cacioppo1979} J. T. Cacioppo and R. E. Petty, ``Effects of message repetition and position on cognitive response, recall, and persuasion,'' \emph{J. Personality and Social Psychology}, vol. 37, no. 1, pp. 97--109, 1979.
+
+\bibitem{craig1976} C. S. Craig, B. Sternthal, and C. Leavitt, ``Advertising wearout: An experimental analysis,'' \emph{J. Marketing Research}, vol. 13, no. 4, pp. 365--372, 1976.
+
+\bibitem{pechmann1988} C. Pechmann and D. W. Stewart, ``Advertising repetition: A critical review of wearin and wearout,'' \emph{Current Issues and Research in Advertising}, vol. 11, no. 1--2, pp. 285--329, 1988.
+
+\bibitem{schmidt2015} S. Schmidt and M. Eisend, ``Advertising repetition: A meta-analysis on effective frequency in advertising,'' \emph{J. Advertising}, vol. 44, no. 4, pp. 415--428, 2015.
+
+\bibitem{kronrod2019} A. Kronrod and J. Huber, ``Ad wearout wearout: How time can reverse the negative effect of frequent advertising repetition on brand preference,'' \emph{Int. J. Research in Marketing}, vol. 36, no. 2, pp. 306--324, 2019.
+
+\bibitem{chae2019} I. Chae, H. A. Bruno, and F. M. Feinberg, ``Wearout or weariness? Measuring potential negative consequences of online ad volume and placement on website visits,'' \emph{J. Marketing Research}, vol. 56, no. 1, pp. 57--75, 2019.
+
+\bibitem{mcmahan2013} H. B. McMahan \emph{et al.}, ``Ad click prediction: A view from the trenches,'' in \emph{Proc. 19th ACM SIGKDD Int. Conf. Knowledge Discovery and Data Mining}, 2013, pp. 1222--1230.
+
+\bibitem{he2014} X. He \emph{et al.}, ``Practical lessons from predicting clicks on ads at Facebook,'' in \emph{Proc. 8th Int. Workshop on Data Mining for Online Advertising (ADKDD)}, 2014, pp. 1--9.
+
+\bibitem{chapelle2014} O. Chapelle, ``Modeling delayed feedback in display advertising,'' in \emph{Proc. 20th ACM SIGKDD Int. Conf. Knowledge Discovery and Data Mining}, 2014, pp. 1097--1105.
+
+\bibitem{breiman2001} L. Breiman, ``Random forests,'' \emph{Machine Learning}, vol. 45, no. 1, pp. 5--32, 2001.
+
+\bibitem{chen2016} T. Chen and C. Guestrin, ``XGBoost: A scalable tree boosting system,'' in \emph{Proc. 22nd ACM SIGKDD Int. Conf. Knowledge Discovery and Data Mining}, 2016, pp. 785--794.
+
+\bibitem{ke2017} G. Ke \emph{et al.}, ``LightGBM: A highly efficient gradient boosting decision tree,'' in \emph{Advances in Neural Information Processing Systems 30}, 2017, pp. 3146--3154.
+
+\bibitem{lundberg2017} S. M. Lundberg and S.-I. Lee, ``A unified approach to interpreting model predictions,'' in \emph{Advances in Neural Information Processing Systems 30}, 2017, pp. 4765--4774.
+
+\bibitem{lundberg2020} S. M. Lundberg \emph{et al.}, ``From local explanations to global understanding with explainable AI for trees,'' \emph{Nature Machine Intelligence}, vol. 2, no. 1, pp. 56--67, 2020.
+
+\bibitem{friedman2001} J. H. Friedman, ``Greedy function approximation: A gradient boosting machine,'' \emph{Annals of Statistics}, vol. 29, no. 5, pp. 1189--1232, 2001.
+
+\bibitem{niculescu2005} A. Niculescu-Mizil and R. Caruana, ``Predicting good probabilities with supervised learning,'' in \emph{Proc. 22nd Int. Conf. Machine Learning (ICML)}, 2005, pp. 625--632.
+
+\bibitem{brier1950} G. W. Brier, ``Verification of forecasts expressed in terms of probability,'' \emph{Monthly Weather Review}, vol. 78, no. 1, pp. 1--3, 1950.
+
+\bibitem{saito2015} T. Saito and M. Rehmsmeier, ``The precision-recall plot is more informative than the ROC plot when evaluating binary classifiers on imbalanced datasets,'' \emph{PLoS ONE}, vol. 10, no. 3, e0118432, 2015.
+
+\bibitem{kaufman2012} S. Kaufman, S. Rosset, C. Perlich, and O. Stitelman, ``Leakage in data mining: Formulation, detection, and avoidance,'' \emph{ACM Trans. Knowledge Discovery from Data}, vol. 6, no. 4, art. 15, 2012.
+
+\bibitem{lewis2014} R. A. Lewis and D. H. Reiley, ``Online ads and offline sales: Measuring the effect of retail advertising via a controlled experiment on Yahoo!,'' \emph{Quantitative Marketing and Economics}, vol. 12, no. 3, pp. 235--266, 2014.
+
+\bibitem{gordon2019} B. R. Gordon, F. Zettelmeyer, N. Bhargava, and D. Chapsky, ``A comparison of approaches to advertising measurement: Evidence from big field experiments at Facebook,'' \emph{Marketing Science}, vol. 38, no. 2, pp. 193--225, 2019.
+
+\bibitem{pedregosa2011} F. Pedregosa \emph{et al.}, ``Scikit-learn: Machine learning in Python,'' \emph{J. Machine Learning Research}, vol. 12, pp. 2825--2830, 2011.
+
+\bibitem{wilson1927} E. B. Wilson, ``Probable inference, the law of succession, and statistical inference,'' \emph{J. American Statistical Association}, vol. 22, no. 158, pp. 209--212, 1927.
+
+\bibitem{efron1993} B. Efron and R. J. Tibshirani, \emph{An Introduction to the Bootstrap}. New York, NY, USA: Chapman \& Hall, 1993.
+
+\end{thebibliography}
+
+%=====================================================================
+\appendices
+\section{Response to First-Review Feedback}
+\begin{table}[H]
+\caption{How Each First-Review Point Was Addressed}
+\label{tab:response}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}p{2.5cm}Y@{}}
+\toprule
+\textbf{Feedback} & \textbf{Change in this report}\\
+\midrule
+Verify sample counts and conversion definition & Sec.~III-\ref{sec:sample}: impression-level vs.\ distinct conversions explained; user-level sampling; audit Table~\ref{tab:audit}\\
+Freeze temporal or grouped split & Temporal split fixed before modelling (Table~\ref{tab:split}); 7-day label window\\
+Run baselines, probability-quality checks & Frequency benchmark + 4 models; Brier, log loss, calibration (Tables~\ref{tab:metrics}, \ref{tab:results})\\
+Uncertainty and support counts & User-level bootstrap CIs; Wilson CIs; minimum support of 1,000 (Table~\ref{tab:freqres})\\
+Simulations as associations & Stated in Secs.~IV, VI-D, VII and IX; observed vs.\ model gap shown in Fig.~\ref{fig:actual}\\
+Three unresolved citation markers & Fixed; XGBoost \cite{chen2016}, LightGBM \cite{ke2017}, SHAP \cite{lundberg2017}\\
+Only one reference; expand literature & 27 references; new Sec.~II with summary Table~\ref{tab:lit}\\
+Zero tables & 13 tables and 4 figures added; blank Fig.~1 repaired\\
+Missing reproducibility + GitHub URL & Sec.~\ref{sec:repro}\\
+Missing AI Use Declaration & Sec.~XI\\
+Mock dashboard values & Removed; dashboard defined by data source (Table~\ref{tab:dash})\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\end{document}
