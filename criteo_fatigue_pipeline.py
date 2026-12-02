@@ -254,30 +254,137 @@ def main():
     # Benchmark: training conversion rate per frequency bucket
     rate = tr.groupby(freq_bucket(tr["freq"]), observed=False)["y"].mean()
     bench = lambda d: freq_bucket(d["freq"]).map(rate).astype(float).fillna(ytr.mean()).values
-    rows, fitted = [], {}
+
+    rows, fitted, preds = [], {}, {}
+    validation_rows = []
+
+    # Frequency benchmark
     pva, pte = bench(va), bench(te)
     thr = best_threshold(yva, pva)
-    rows.append({"Model": "Frequency-bucket benchmark", **metrics(yte, pte, thr)})
-    preds = {"Frequency-bucket benchmark": pte}
 
+    validation_rows.append({
+        "Model": "Frequency-bucket benchmark",
+        **metrics(yva, pva, thr)
+    })
+    rows.append({
+        "Model": "Frequency-bucket benchmark",
+        **metrics(yte, pte, thr)
+    })
+    preds["Frequency-bucket benchmark"] = pte
+
+    # Train and evaluate machine-learning models
     for name, m in models(ytr.mean(), a.seed).items():
         m.fit(Xtr, ytr)
-        pva, pte = m.predict_proba(Xva)[:, 1], m.predict_proba(Xte)[:, 1]
-        thr = best_threshold(yva, pva)            # threshold chosen on VALIDATION only
-        rows.append({"Model": name, **metrics(yte, pte, thr)})
-        fitted[name], preds[name] = m, pte
+
+        pva = m.predict_proba(Xva)[:, 1]
+        pte = m.predict_proba(Xte)[:, 1]
+
+        # Threshold is selected using validation data only
+        thr = best_threshold(yva, pva)
+
+        # Store validation performance for model selection
+        validation_rows.append({
+            "Model": name,
+            **metrics(yva, pva, thr)
+        })
+
+        # Store test performance for final evaluation
+        rows.append({
+            "Model": name,
+            **metrics(yte, pte, thr)
+        })
+
+        fitted[name] = m
+        preds[name] = pte
+
         print("fitted", name)
 
+    # Select the best model using VALIDATION PR-AUC
+    val_res = pd.DataFrame(validation_rows)
+    val_res.round(4).to_csv(
+        f"{a.out}/02_model_comparison_validation.csv",
+        index=False
+    )
+
+    # Test results are reported separately
     res = pd.DataFrame(rows)
     users = te["uid"].values
-    for col, fn in [("ROC-AUC", roc_auc_score), ("PR-AUC", average_precision_score)]:
-        cis = [bootstrap_ci(yte, preds[m], users, fn, seed=a.seed) for m in res["Model"]]
-        res[col + " 95% CI"] = [f"[{lo:.3f}, {hi:.3f}]" for lo, hi in cis]
-    res.round(4).to_csv(f"{a.out}/02_model_comparison_test.csv", index=False)
+
+    for col, fn in [
+        ("ROC-AUC", roc_auc_score),
+        ("PR-AUC", average_precision_score)
+    ]:
+        cis = [
+            bootstrap_ci(yte, preds[m], users, fn, seed=a.seed)
+            for m in res["Model"]
+        ]
+        res[col + " 95% CI"] = [
+            f"[{lo:.3f}, {hi:.3f}]" for lo, hi in cis
+        ]
+
+    res.round(4).to_csv(
+        f"{a.out}/02_model_comparison_test.csv",
+        index=False
+    )
+
+    print("\\nVALIDATION RESULTS:")
+    print(val_res.round(4).to_string())
+
+    print("\\nFINAL TEST RESULTS:")
     print(res.round(4).to_string())
 
-    best = res.iloc[1:].sort_values("PR-AUC", ascending=False)["Model"].iloc[0]
+    best = (
+        val_res.iloc[1:]
+        .sort_values("PR-AUC", ascending=False)["Model"]
+        .iloc[0]
+    )
     bm = fitted[best]
+
+    print("\\nBest model selected using validation data:", best)
+
+
+    # Save model and processed data for later analysis and dashboard
+    import joblib
+
+    joblib.dump(
+        {
+            "model": bm,
+            "model_name": best,
+            "feature_columns": list(Xtr.columns),
+            "seed": a.seed
+        },
+        f"{a.out}/07_selected_model.joblib"
+    )
+
+    # Save complete processed sample
+    joblib.dump(df, f"{a.out}/07_processed_sample.joblib", compress=3)
+
+    # Save training data and identifiers
+    train_export = Xtr.copy()
+    train_export["y"] = ytr
+    train_export["uid"] = tr["uid"].values
+    train_export["campaign"] = tr["campaign"].values
+    train_export["day"] = tr["day"].values
+    train_export.to_csv(f"{a.out}/08_train_features.csv", index=False)
+
+    # Save validation data and identifiers
+    validation_export = Xva.copy()
+    validation_export["y"] = yva
+    validation_export["uid"] = va["uid"].values
+    validation_export["campaign"] = va["campaign"].values
+    validation_export["day"] = va["day"].values
+    validation_export.to_csv(f"{a.out}/09_validation_features.csv", index=False)
+
+    # Save test data and identifiers
+    test_export = Xte.copy()
+    test_export["y"] = yte
+    test_export["uid"] = te["uid"].values
+    test_export["campaign"] = te["campaign"].values
+    test_export["day"] = te["day"].values
+    test_export.to_csv(f"{a.out}/10_test_features.csv", index=False)
+
+    print("Saved model, processed sample and all three data splits.")
+
 
     # Calibration table (10 bins of predicted probability)
     cal = pd.DataFrame({"p": preds[best], "y": yte})

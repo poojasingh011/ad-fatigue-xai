@@ -1,0 +1,35 @@
+{
+  "impressions": 493208,
+  "unique_users": 184568,
+  "unique_campaigns": 674,
+  "user_campaign_pairs": 234514,
+  "impressions_with_conversion_flag": 24279,
+  "impression_level_conversion_rate": 0.04922669543073105,
+  "unique_conversion_events": 13436,
+  "clicked_impressions": 177603,
+  "duplicate_rows": 0,
+  "days_covered": 30.916087962962962,
+  "label_window_days": 7,
+  "missing_values": {},
+  "split": {
+    "train": {
+      "impressions": 232655,
+      "users": 111003,
+      "positives": 7067,
+      "positive_rate": 0.03037544862564742
+    },
+    "validation": {
+      "impressions": 58815,
+      "users": 39040,
+      "positives": 1973,
+      "positive_rate": 0.033545864150301793
+    },
+    "test": {
+      "impressions": 83046,
+      "users": 51908,
+      "positives": 2624,
+      "positive_rate": 0.03159694627074151
+    }
+  },
+  "test_users_also_in_train_share": 0.5410736218481323
+}
