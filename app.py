@@ -3,12 +3,11 @@ import os
 import joblib
 import streamlit as st
 import pandas as pd
-import numpy as np
 import matplotlib.pyplot as plt
 
-# --------------------------------------------------
+# ==================================================
 # PAGE CONFIGURATION
-# --------------------------------------------------
+# ==================================================
 
 st.set_page_config(
     page_title="Project 15A | Advertising Intelligence",
@@ -16,33 +15,38 @@ st.set_page_config(
     layout="wide"
 )
 
+RESULTS = "results"
+
 st.title("📊 Advertising Campaign Intelligence Dashboard")
 st.caption(
     "Project 15A | Explainable Machine Learning for "
     "Advertising Campaign Fatigue Prediction"
 )
 
-RESULTS = "results"
-
-# --------------------------------------------------
-# LOAD PROJECT DATA
-# --------------------------------------------------
+# ==================================================
+# LOAD PROJECT FILES
+# ==================================================
 
 @st.cache_resource
 def load_model():
     return joblib.load(
-        f"{RESULTS}/07_selected_model.joblib"
+        os.path.join(RESULTS, "07_selected_model.joblib")
     )
+
 
 @st.cache_data
 def load_data():
     return joblib.load(
-        f"{RESULTS}/07_processed_sample.joblib"
+        os.path.join(RESULTS, "07_processed_sample.joblib")
     )
+
 
 @st.cache_data
 def load_csv(filename):
-    return pd.read_csv(f"{RESULTS}/{filename}")
+    return pd.read_csv(
+        os.path.join(RESULTS, filename)
+    )
+
 
 try:
     saved = load_model()
@@ -76,11 +80,15 @@ try:
         "06_feature_importance.csv"
     )
 
-except Exception as e:
-    st.error(f"Could not load project files: {e}")
+except Exception as error:
+    st.error(f"Could not load project files: {error}")
     st.stop()
 
-# Reconstruct category-frequency mappings from training period
+
+# ==================================================
+# TRAINING-DATA FREQUENCY ENCODINGS
+# ==================================================
+
 train_df = df[df["day"] < 14].copy()
 
 categorical_columns = (
@@ -88,13 +96,14 @@ categorical_columns = (
 )
 
 frequency_maps = {
-    col: train_df[col].value_counts(normalize=True)
-    for col in categorical_columns
+    column: train_df[column].value_counts(normalize=True)
+    for column in categorical_columns
 }
 
-# --------------------------------------------------
-# SIDEBAR
-# --------------------------------------------------
+
+# ==================================================
+# SIDEBAR NAVIGATION
+# ==================================================
 
 st.sidebar.title("Navigation")
 
@@ -110,13 +119,15 @@ page = st.sidebar.radio(
 )
 
 st.sidebar.divider()
+
 st.sidebar.write("**Selected model:**", model_name)
 st.sidebar.write("**Dataset:** Criteo Attribution Modeling")
 st.sidebar.write("**Sample:** 3% of original dataset")
 
-# --------------------------------------------------
+
+# ==================================================
 # 1. PROJECT OVERVIEW
-# --------------------------------------------------
+# ==================================================
 
 if page == "Project Overview":
 
@@ -127,20 +138,21 @@ if page == "Project Overview":
     total_campaigns = df["campaign"].nunique()
     conversion_rate = df["y"].mean() * 100
 
-    c1, c2, c3, c4 = st.columns(4)
+    col1, col2, col3, col4 = st.columns(4)
 
-    c1.metric("Impressions", f"{total_impressions:,}")
-    c2.metric("Unique Users", f"{total_users:,}")
-    c3.metric("Campaigns", f"{total_campaigns:,}")
-    c4.metric("Conversion Rate", f"{conversion_rate:.2f}%")
+    col1.metric("Impressions", f"{total_impressions:,}")
+    col2.metric("Unique Users", f"{total_users:,}")
+    col3.metric("Campaigns", f"{total_campaigns:,}")
+    col4.metric("Conversion Rate", f"{conversion_rate:.2f}%")
 
-    st.subheader("Model Performance")
+    st.subheader("Selected Model Performance")
 
     model_results = test[
         test["Model"] == model_name
     ]
 
     if not model_results.empty:
+
         result = model_results.iloc[0]
 
         a, b, c, d = st.columns(4)
@@ -150,12 +162,18 @@ if page == "Project Overview":
         c.metric("Precision", f"{result['Precision']:.4f}")
         d.metric("Recall", f"{result['Recall']:.4f}")
 
-    st.subheader("Model Comparison")
-
     display_columns = [
-        "Model", "ROC-AUC", "PR-AUC",
-        "Brier", "LogLoss", "Precision", "Recall", "F1"
+        "Model",
+        "ROC-AUC",
+        "PR-AUC",
+        "Brier",
+        "LogLoss",
+        "Precision",
+        "Recall",
+        "F1"
     ]
+
+    st.subheader("Test Model Comparison")
 
     st.dataframe(
         test[display_columns].round(4),
@@ -172,13 +190,14 @@ if page == "Project Overview":
     )
 
     st.info(
-        "The winning model is selected using validation PR-AUC. "
-        "Test results are reported separately."
+        "Model selection is based on validation PR-AUC. "
+        "Test performance is reported separately."
     )
 
-# --------------------------------------------------
+
+# ==================================================
 # 2. USER ENGAGEMENT
-# --------------------------------------------------
+# ==================================================
 
 elif page == "User Engagement":
 
@@ -189,41 +208,78 @@ elif page == "User Engagement":
         "a user had clicked before the current impression."
     )
 
-    frequency_order = ["1", "2", "3", "4-5", "6-10", "11+"]
+    # Work on a separate copy of the segment data
+    engagement_data = segments.copy()
 
-    segments["frequency_band"] = segments["frequency_band"].astype(str)
+    # Standardise frequency labels
+    engagement_data["frequency_band"] = (
+        engagement_data["frequency_band"]
+        .astype(str)
+        .str.strip()
+        .str.replace(r"\.0$", "", regex=True)
+    )
 
-    segment_pivot = segments.pivot(
+    # Correct exposure order
+    frequency_order = [
+        "1",
+        "2",
+        "3",
+        "4-5",
+        "6-10",
+        "11+"
+    ]
+
+    # Create pivot table
+    segment_pivot = engagement_data.pivot(
         index="frequency_band",
         columns="user_segment",
         values="conversion_rate"
-    ).reindex(frequency_order) * 100
+    )
+
+    # Explicitly arrange the rows
+    segment_pivot = segment_pivot.reindex(
+        frequency_order
+    )
+
+    # Convert rates into percentages
+    segment_pivot = segment_pivot * 100
 
     st.subheader("Conversion Rate by Exposure Frequency")
 
     fig, ax = plt.subplots(figsize=(10, 5))
 
     for column in segment_pivot.columns:
+
         ax.plot(
             frequency_order,
             segment_pivot[column].values,
             marker="o",
+            linewidth=2,
             label=column
         )
 
     ax.set_xlabel("Exposure Frequency")
     ax.set_ylabel("Conversion Rate (%)")
     ax.set_title("Conversion Rate by Exposure Frequency")
+
+    ax.set_xticks(range(len(frequency_order)))
+    ax.set_xticklabels(frequency_order)
+
     ax.legend()
     ax.grid(alpha=0.3)
+
+    fig.tight_layout()
 
     st.pyplot(fig)
     plt.close(fig)
 
     st.subheader("Segment Data")
 
-    display_segments = segments.copy()
-    display_segments["conversion_rate"] *= 100
+    display_segments = engagement_data.copy()
+
+    display_segments["conversion_rate"] = (
+        display_segments["conversion_rate"] * 100
+    )
 
     st.dataframe(
         display_segments.round(3),
@@ -236,9 +292,10 @@ elif page == "User Engagement":
         "These are observational associations, not causal effects."
     )
 
-# --------------------------------------------------
+
+# ==================================================
 # 3. CAMPAIGN INTELLIGENCE
-# --------------------------------------------------
+# ==================================================
 
 elif page == "Campaign Intelligence":
 
@@ -260,12 +317,15 @@ elif page == "Campaign Intelligence":
 
     st.subheader("Campaign Performance")
 
-    campaign_overall["conversion_rate_pct"] = (
-        campaign_overall["conversion_rate"] * 100
+    campaign_display = campaign_overall.copy()
+
+    campaign_display["conversion_rate_pct"] = (
+        campaign_display["conversion_rate"] * 100
     )
 
-    top_campaigns = campaign_overall.nlargest(
-        15, "impressions"
+    top_campaigns = campaign_display.nlargest(
+        15,
+        "impressions"
     )
 
     st.bar_chart(
@@ -285,12 +345,17 @@ elif page == "Campaign Intelligence":
     )
 
     if sort_choice == "Largest conversion declines":
+
         selected_campaigns = supported.nsmallest(
-            10, "change_percentage_points"
+            10,
+            "change_percentage_points"
         )
+
     else:
+
         selected_campaigns = supported.nlargest(
-            10, "change_percentage_points"
+            10,
+            "change_percentage_points"
         )
 
     st.dataframe(
@@ -304,9 +369,10 @@ elif page == "Campaign Intelligence":
         "establish that repeated exposure causes fatigue."
     )
 
-# --------------------------------------------------
+
+# ==================================================
 # 4. CONVERSION PREDICTION
-# --------------------------------------------------
+# ==================================================
 
 elif page == "Conversion Prediction":
 
@@ -314,7 +380,7 @@ elif page == "Conversion Prediction":
 
     st.write(
         "Enter impression characteristics to estimate the "
-        "conversion probability using the trained XGBoost model."
+        "conversion probability using the trained model."
     )
 
     st.warning(
@@ -329,6 +395,7 @@ elif page == "Conversion Prediction":
         col1, col2 = st.columns(2)
 
         with col1:
+
             frequency = st.number_input(
                 "Campaign exposure frequency",
                 min_value=1,
@@ -358,6 +425,7 @@ elif page == "Conversion Prediction":
             )
 
         with col2:
+
             user_total_exposures = st.number_input(
                 "Total user exposures so far",
                 min_value=1,
@@ -384,7 +452,10 @@ elif page == "Conversion Prediction":
         st.subheader("Campaign Selection")
 
         campaign_options = (
-            df["campaign"].value_counts().head(50).index.tolist()
+            df["campaign"]
+            .value_counts()
+            .head(50)
+            .index.tolist()
         )
 
         selected_campaign = st.selectbox(
@@ -398,15 +469,18 @@ elif page == "Conversion Prediction":
 
         for i in range(1, 10):
 
-            col = f"cat{i}"
+            category_column = f"cat{i}"
 
-            options = (
-                df[col].value_counts().head(30).index.tolist()
+            category_options = (
+                df[category_column]
+                .value_counts()
+                .head(30)
+                .index.tolist()
             )
 
-            selected_categories[col] = st.selectbox(
+            selected_categories[category_column] = st.selectbox(
                 f"Category {i}",
-                options
+                category_options
             )
 
         submitted = st.form_submit_button(
@@ -415,7 +489,7 @@ elif page == "Conversion Prediction":
 
     if submitted:
 
-        # Build the same numerical features used in training
+        # Construct model input features
         row = {
             "freq": frequency,
             "past_clicks": past_clicks,
@@ -431,17 +505,22 @@ elif page == "Conversion Prediction":
             "cost": cost
         }
 
-        # Add training-derived frequency encodings
+        # Campaign frequency encoding
         row["campaign_freq_enc"] = float(
             frequency_maps["campaign"].get(
-                selected_campaign, 0
+                selected_campaign,
+                0
             )
         )
 
-        for col, value in selected_categories.items():
+        # Category frequency encodings
+        for column, value in selected_categories.items():
 
-            row[col + "_freq_enc"] = float(
-                frequency_maps[col].get(value, 0)
+            row[column + "_freq_enc"] = float(
+                frequency_maps[column].get(
+                    value,
+                    0
+                )
             )
 
         input_df = pd.DataFrame(
@@ -449,35 +528,44 @@ elif page == "Conversion Prediction":
             columns=feature_columns
         )
 
-        probability = model.predict_proba(
-            input_df
-        )[0, 1]
+        try:
 
-        st.divider()
+            probability = model.predict_proba(
+                input_df
+            )[0, 1]
 
-        st.subheader("Prediction Result")
+            st.divider()
 
-        st.metric(
-            "Predicted Conversion Probability",
-            f"{probability * 100:.2f}%"
-        )
+            st.subheader("Prediction Result")
 
-        st.progress(float(probability))
+            st.metric(
+                "Predicted Conversion Probability",
+                f"{probability * 100:.2f}%"
+            )
 
-        st.write(
-            "The model estimates the probability of conversion "
-            "for the supplied impression characteristics."
-        )
+            st.progress(float(probability))
 
-        st.caption(
-            "The model's output is an estimate based on historical "
-            "training data. It is not a causal estimate of the "
-            "effect of changing exposure frequency."
-        )
+            st.write(
+                "The model estimates the probability of conversion "
+                "for the supplied impression characteristics."
+            )
 
-# --------------------------------------------------
+            st.caption(
+                "This estimate is based on historical training data. "
+                "It is not a causal estimate of the effect of "
+                "changing exposure frequency."
+            )
+
+        except Exception as error:
+
+            st.error(
+                f"Prediction could not be generated: {error}"
+            )
+
+
+# ==================================================
 # 5. MODEL EXPLAINABILITY
-# --------------------------------------------------
+# ==================================================
 
 elif page == "Model Explainability":
 
@@ -488,7 +576,10 @@ elif page == "Model Explainability":
         "the model's predictions."
     )
 
-    shap_path = f"{RESULTS}/06_shap_summary.png"
+    shap_path = os.path.join(
+        RESULTS,
+        "06_shap_summary.png"
+    )
 
     if os.path.exists(shap_path):
 
@@ -499,12 +590,19 @@ elif page == "Model Explainability":
             use_container_width=True
         )
 
+    else:
+
+        st.warning(
+            "SHAP summary image was not found in the results folder."
+        )
+
     st.subheader("Feature Importance")
 
     importance = feature_importance.copy()
 
     importance.columns = [
-        "Feature", "Mean Absolute SHAP"
+        "Feature",
+        "Mean Absolute SHAP"
     ]
 
     importance = importance.sort_values(
@@ -524,13 +622,13 @@ elif page == "Model Explainability":
 
     st.caption(
         "Mean absolute SHAP measures the average magnitude "
-        "of a feature's contribution. It does not indicate "
-        "causation."
+        "of a feature's contribution. It does not indicate causation."
     )
 
-# --------------------------------------------------
+
+# ==================================================
 # FOOTER
-# --------------------------------------------------
+# ==================================================
 
 st.divider()
 
