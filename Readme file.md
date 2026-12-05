@@ -164,8 +164,7 @@ pip install streamlit
 streamlit run app.py
 ```
 
-Then open the local URL printed in the terminal (usually
-`http://localhost:8501`).
+
 
 **Keep the `results/` folder in the same project directory as
 `app.py`.** The dashboard requires the saved model and processed data
@@ -271,7 +270,7 @@ model training is not required just to open the dashboard.
 
 ## Report
 
-The final project report is provided as `Project15A_Final_Report.pdf`.
+The final project report is provided as `15A-Final.pdf`.
 It documents the research questions, dataset audit, feature engineering,
 model evaluation, SHAP analysis, frequency and segment findings,
 dashboard design, limitations and references.
